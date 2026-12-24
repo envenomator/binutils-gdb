@@ -19,10 +19,11 @@ options=(
     --disable-nls --disable-plugins --without-python --without-guile
     --disable-source-highlight --without-debuginfod
 )
-case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) platform=ubuntu ;;
+os=$(uname -s)
+machine=$(uname -m)
+case "$os-$machine" in
+    Linux-x86_64) ;;
     Darwin-arm64)
-        platform=macos_arm
         texinfo=$(brew --prefix texinfo)
         export PATH="$texinfo/bin:$PATH"
         if [[ ! -x $texinfo/bin/makeinfo ]]; then
@@ -36,7 +37,8 @@ case "$(uname -s)-$(uname -m)" in
     *) echo "Requires x86-64 Linux or Apple Silicon macOS" >&2; exit 1 ;;
 esac
 
-archive="$PWD/binutils_${platform}_${tag}.tar.gz"
+name="binutils_${os}_${machine}_${tag}"
+archive="$PWD/$name.tar.gz"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/binutils.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 prefix="$tmp/binutils"
@@ -59,3 +61,6 @@ jobs=${JOBS:-4}
 )
 mv "$tmp/package.tar.gz" "$archive"
 echo "Created $archive"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    echo "name=$name" >> "$GITHUB_OUTPUT"
+fi
