@@ -1,220 +1,72 @@
-name: Win/Mac/Linux
+name: Release binutils
 
 on:
-  push:
-    branches:
-      - binutils-2_47-cedev
   workflow_dispatch:
+    inputs:
+      tag:
+        description: New release tag (e.g. v2.47.1)
+        required: true
+        type: string
+      macos:
+        description: Include Apple Silicon macOS
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        runs-on: [ubuntu-22.04, macos-15-intel, macos-15, windows-latest]
-        include:
-          - runs-on: ubuntu-22.04
-            install-output-ext: "tar.gz"
-          - runs-on: macos-15-intel
-            arch-suffix: "-intel"
-            install-output-ext: "tar.gz"
-          - runs-on: macos-15
-            arch-suffix: "-arm"
-            install-output-ext: "tar.gz"
-          - runs-on: windows-latest
-            install-output-ext: "tar.gz"
-    runs-on: ${{ matrix.runs-on }}
+        runner: ${{ fromJSON(inputs.macos && '["ubuntu-22.04","macos-15"]' || '["ubuntu-22.04"]') }}
+    runs-on: ${{ matrix.runner }}
     steps:
-      - name: Checkout binutils
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           submodules: recursive
+          persist-credentials: false
 
-      - name: "[Linux] Install dependencies"
+      - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y texinfo libreadline-dev libgmp-dev libmpfr-dev
 
-      - name: "[macOS] Install dependencies"
+      - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: brew install texinfo gmp mpfr
 
-      - name: Setup MSYS2
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+      - name: Build and package release
+        run: ./build-release.sh "$TAG"
+
+      - uses: actions/upload-artifact@v7
         with:
-          msystem: MINGW64
-          update: false
-          cache: true
-          install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-autotools
-            mingw-w64-x86_64-gettext-tools
-            make
-            texinfo
-            bison
-            flex
-            gmp
-            mpfr
+          name: binutils-${{ matrix.runner }}
+          path: binutils_*.tar.gz
+          if-no-files-found: error
 
-      - name: "[Linux] Build binutils"
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          ./configure --target=z80-none-elf --with-zstd=no --disable-sim --enable-unit-tests --disable-nls --disable-plugins --without-python --without-guile --disable-source-highlight --without-debuginfod --prefix="${{ runner.temp }}/binutils"
-          make -j4 && make install-strip -j4
-
-      - name: "[macOS] Build binutils"
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          ./configure --target=z80-none-elf --with-zstd=no --disable-sim --enable-unit-tests --disable-nls --disable-plugins --disable-werror --without-python --without-guile --disable-source-highlight --without-debuginfod --with-system-zlib --with-gmp="$(brew --prefix gmp)" --with-mpfr="$(brew --prefix mpfr)" --prefix="${{ runner.temp }}/binutils"
-          make -j4 && make install-strip -j4
-
-      - name: "[Windows] Build binutils"
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: |
-          export ac_cv_header_term_h=no
-          export ac_cv_header_ncurses_term_h=no
-          export ac_cv_search_tgetent=no
-          PREFIX=$(cygpath -m "${{ runner.temp }}/binutils")
-          ./configure --target=z80-none-elf --disable-tui --without-curses --with-zstd=no --disable-sim --enable-unit-tests --disable-nls --disable-plugins --disable-shared --enable-static --without-python --without-guile --disable-source-highlight --without-debuginfod --prefix="$PREFIX"
-          make configure-host && make -j4 LDFLAGS="-all-static" MAKEINFO=true && make install-strip -j4 MAKEINFO=true
-
-      - name: "[Unix] Test GDB stepping, prologues and return values"
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          for test in z80-step-ret z80-prologue z80-return-value; do
-            "${{ runner.temp }}/binutils/bin/z80-none-elf-gdb" -nx -batch -ex "maintenance selftest $test" 2>&1 | tee gdb-selftests.log
-            grep -Fx 'Ran 1 unit tests, 0 failed' gdb-selftests.log
-          done
-
-      - name: "[Windows] Test GDB stepping, prologues and return values"
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: |
-          set -eo pipefail
-          PREFIX=$(cygpath -u "${{ runner.temp }}/binutils")
-          for test in z80-step-ret z80-prologue z80-return-value; do
-            "$PREFIX/bin/z80-none-elf-gdb.exe" -nx -batch -ex "maintenance selftest $test" 2>&1 | tr -d '\r' | tee gdb-selftests.log
-            grep -Fx 'Ran 1 unit tests, 0 failed' gdb-selftests.log
-          done
-
-      - name: Record source revision
-        shell: bash
-        run: |
-          {
-            echo 'Upstream release: binutils-2_47 (6ce87bbc521cf46eaee9a1f7ef61cee2cdfb3e32)'
-            git show -s --format='CEdev commit: %H%nSource: https://github.com/CE-Programming/binutils-gdb/tree/%H'
-          } > source-info.txt
-
-      - name: "[Unix] Install License Files"
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          mkdir -p "${{ runner.temp }}/binutils/license"
-          cp COPYING3 "${{ runner.temp }}/binutils/license"
-          cp COPYING3.LIB "${{ runner.temp }}/binutils/license"
-          cp readme.txt "${{ runner.temp }}/binutils"
-          cp source-info.txt "${{ runner.temp }}/binutils"
-      - name: "[Windows] Install License Files"
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\binutils\license"
-          Copy-Item COPYING3 -Destination "${{ runner.temp }}\binutils\license"
-          Copy-Item COPYING3.LIB -Destination "${{ runner.temp }}\binutils\license"
-          Copy-Item readme.txt -Destination "${{ runner.temp }}\binutils"
-          Copy-Item source-info.txt -Destination "${{ runner.temp }}\binutils"
-
-      - name: "[Unix] Tar install"
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          cd ${{ runner.temp }} && tar -chzvf binutils-${{ runner.os }}.${{ matrix.install-output-ext }} --exclude='z80-none-elf' --exclude='lib' binutils
-          mv ${{ runner.temp }}/binutils-${{ runner.os }}.${{ matrix.install-output-ext }} ${{github.workspace}}
-
-      - name: "[Windows] Tar install"
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Set-Location "${{ runner.temp }}"
-          tar -chzvf "binutils-${{ runner.os }}.${{ matrix.install-output-ext }}" --exclude='z80-none-elf' --exclude='lib' binutils
-          Move-Item "binutils-${{ runner.os }}.${{ matrix.install-output-ext }}" "${{ github.workspace }}"
-
-      - name: Upload binutils
-        uses: actions/upload-artifact@v7
-        with:
-          name: binutils-${{ runner.os }}${{ matrix.arch-suffix }}
-          path: binutils-${{ runner.os }}.${{ matrix.install-output-ext }}
-
-
-  nightly:
+  release:
+    needs: build
     runs-on: ubuntu-latest
-    needs: [build]
-    if: github.repository == 'CE-Programming/binutils-gdb' && github.ref == 'refs/heads/binutils-2_47-cedev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: write
-    concurrency:
-      group: binutils-nightly
-      cancel-in-progress: false
-
     steps:
-      - name: Download Ubuntu binutils
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
-          name: binutils-Linux
-          path: ${{github.workspace}}/ubuntu
+          pattern: binutils-*
+          merge-multiple: true
 
-      - name: Download macOS Intel binutils
-        uses: actions/download-artifact@v8
-        with:
-          name: binutils-macOS-intel
-          path: ${{github.workspace}}/macos-intel
-
-      - name: Download macOS ARM binutils
-        uses: actions/download-artifact@v8
-        with:
-          name: binutils-macOS-arm
-          path: ${{github.workspace}}/macos-arm
-
-      - name: Download Windows binutils
-        uses: actions/download-artifact@v8
-        with:
-          name: binutils-Windows
-          path: ${{github.workspace}}/windows
-
-      - name: Create Ubuntu Nightly
+      - name: Publish release from selected branch revision
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd ubuntu
-          mv binutils-Linux.tar.gz ../binutils_ubuntu_nightly.tar.gz
-
-      - name: Create macOS Intel Nightly
-        run: |
-          cd macos-intel
-          mv binutils-macOS.tar.gz ../binutils_macos_intel_nightly.tar.gz
-
-      - name: Create macOS ARM Nightly
-        run: |
-          cd macos-arm
-          mv binutils-macOS.tar.gz ../binutils_macos_arm_nightly.tar.gz
-
-      - name: Create Windows Nightly
-        run: |
-          cd windows
-          tar -xzvf binutils-Windows.tar.gz
-          zip -r9 ../binutils_windows_nightly.zip binutils
-
-      - name: Create Nightly Release
-        uses: softprops/action-gh-release@6680cc089e59314c4460b839412c25fb6a71ce3b # latest as of 2026-11-01
-        with:
-          tag_name: nightly
-          name: Nightly Build
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          files: |
-            binutils_ubuntu_nightly.tar.gz
-            binutils_macos_intel_nightly.tar.gz
-            binutils_macos_arm_nightly.tar.gz
-            binutils_windows_nightly.zip
+          assets=("binutils_ubuntu_${TAG}.tar.gz")
+          if [[ "${{ inputs.macos }}" == true ]]; then
+            assets+=("binutils_macos_arm_${TAG}.tar.gz")
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Binutils $TAG" --notes "Built from $GITHUB_SHA" "${assets[@]}"
