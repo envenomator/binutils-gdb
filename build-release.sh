@@ -21,21 +21,17 @@ options=(
 )
 os=$(uname -s)
 machine=$(uname -m)
-case "$os-$machine" in
-    Linux-x86_64) ;;
-    Darwin-arm64)
-        texinfo=$(brew --prefix texinfo)
-        export PATH="$texinfo/bin:$PATH"
-        if [[ ! -x $texinfo/bin/makeinfo ]]; then
-            echo "Install dependencies with: brew install texinfo gmp mpfr" >&2
-            exit 1
-        fi
-        gmp=$(brew --prefix gmp)
-        mpfr=$(brew --prefix mpfr)
-        options+=(--disable-werror --with-system-zlib --with-gmp="$gmp" --with-mpfr="$mpfr")
-        ;;
-    *) echo "Requires x86-64 Linux or Apple Silicon macOS" >&2; exit 1 ;;
-esac
+if [[ $os == Darwin && $machine == arm64 ]]; then
+    texinfo=$(brew --prefix texinfo)
+    export PATH="$texinfo/bin:$PATH"
+    if [[ ! -x $texinfo/bin/makeinfo ]]; then
+        echo "Install dependencies with: brew install texinfo gmp mpfr" >&2
+        exit 1
+    fi
+    gmp=$(brew --prefix gmp)
+    mpfr=$(brew --prefix mpfr)
+    options+=(--disable-werror --with-system-zlib --with-gmp="$gmp" --with-mpfr="$mpfr")
+fi
 
 name="binutils_${os}_${machine}_${tag}"
 archive="$PWD/$name.tar.gz"
