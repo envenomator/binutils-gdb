@@ -41,12 +41,13 @@ jobs:
         run: brew install texinfo gmp mpfr
 
       - name: Build and package release
+        id: package
         run: ./build-release.sh "$TAG"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: binutils-${{ matrix.runner }}
-          path: binutils_*.tar.gz
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.name }}.tar.gz
           if-no-files-found: error
 
   release:
@@ -57,16 +58,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: binutils-*
+          pattern: binutils_*
           merge-multiple: true
 
       - name: Publish release from selected branch revision
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          assets=("binutils_ubuntu_${TAG}.tar.gz")
-          if [[ "${{ inputs.macos }}" == true ]]; then
-            assets+=("binutils_macos_arm_${TAG}.tar.gz")
+          shopt -s nullglob
+          assets=(binutils_*_*_"${TAG}".tar.gz)
+          expected=${{ inputs.macos && 2 || 1 }}
+          if (( ${#assets[@]} != expected )); then
+            echo "Expected $expected release archives, found ${#assets[@]}" >&2
+            exit 1
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Binutils $TAG" --notes "Built from $GITHUB_SHA" "${assets[@]}"
